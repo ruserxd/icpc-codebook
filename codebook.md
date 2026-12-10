@@ -133,6 +133,26 @@ vector<int> prev_smaller(const vector<ll>& a) {
 
 **雙指標**：右端點 `r` 往右推，左端點 `l` 只在條件不成立時往右移，總共 O(n)。適用於「最長 / 最短符合條件的子陣列」且條件具單調性。
 
+<!-- id:ternary -->
+```cpp
+// 三分搜：整數單峰（先嚴格遞增、後非遞增）回傳最大值位置
+template <class F> ll peak_int(ll lo, ll hi, F f) {
+    while (lo < hi) {
+        ll mid = lo + (hi - lo) / 2;
+        if (f(mid) < f(mid + 1)) lo = mid + 1; else hi = mid;
+    }
+    return lo;
+}
+// 實數凸函數求最小值（求最大值把比較反過來）；二維可巢狀兩層三分
+template <class F> double ternary_min(double lo, double hi, F f) {
+    for (int it = 0; it < 200; it++) {
+        double m1 = lo + (hi - lo) / 3, m2 = hi - (hi - lo) / 3;
+        if (f(m1) < f(m2)) hi = m2; else lo = m1;
+    }
+    return (lo + hi) / 2;
+}
+```
+
 ---
 
 ## 3. 資料結構
@@ -267,6 +287,68 @@ struct XorBasis {
 };
 ```
 
+**Sparse Table 變形**：把 `min` 換成 `gcd`、`max`、`&`、`|` 也能 O(1) 查詢（只要 `f(x, x) = x`）。
+
+**線段樹變形**：區間翻轉 0/1 → `sm = len − sm; lz ^= 1`；區間賦值 → 另存 `bool has` 與賦值 `val`，下推時覆蓋子節點且清掉子節點的加值懶標。
+
+<!-- id:subgcd -->
+```cpp
+// 以 i 為右端點的子陣列 gcd 最多只有 O(log V) 種值
+// 回傳每個 gcd 值對應的子陣列個數，O(n log^2 V)
+map<ll, ll> count_subarray_gcd(const vector<ll>& a) {
+    map<ll, ll> res;
+    vector<pair<ll, ll>> cur;  // {gcd 值, 以 i 結尾且 gcd 為此值的子陣列數}
+    for (ll x : a) {
+        vector<pair<ll, ll>> nxt = {{x, 1}};
+        for (auto [g, c] : cur) {
+            ll ng = gcd(g, x);
+            if (nxt.back().first == ng) nxt.back().second += c;
+            else nxt.push_back({ng, c});
+        }
+        cur = nxt;
+        for (auto [g, c] : cur) res[g] += c;
+    }
+    return res;
+}
+```
+
+<!-- id:lichao -->
+```cpp
+// 李超線段樹：插入直線 y = kx + m，查詢整數 x 處的最小值（求最大值：k, m 取負）
+// 用於斜率優化 DP：dp[i] = min_j (k_j * x_i + m_j) + c_i
+struct LiChao {
+    static constexpr ll INF = 4e18;
+    struct Line { ll k, m; ll f(ll x) const { return k * x + m; } };
+    struct Node { Line ln; int l = -1, r = -1; };
+    vector<Node> t; ll lo, hi;
+    LiChao(ll lo, ll hi) : lo(lo), hi(hi) { t.push_back({{0, INF}}); }
+    int child(int o, bool right) {  // 不可回傳 t[o] 的參考：push_back 會使其失效
+        int c = right ? t[o].r : t[o].l;
+        if (c < 0) { c = t.size(); t.push_back({{0, INF}}); (right ? t[o].r : t[o].l) = c; }
+        return c;
+    }
+    void add(Line nw, int o, ll l, ll r) {
+        ll m = l + (r - l) / 2;
+        bool lef = nw.f(l) < t[o].ln.f(l), mid = nw.f(m) < t[o].ln.f(m);
+        if (mid) swap(t[o].ln, nw);
+        if (l == r) return;
+        if (lef != mid) add(nw, child(o, false), l, m);
+        else add(nw, child(o, true), m + 1, r);
+    }
+    void add(ll k, ll m) { add({k, m}, 0, lo, hi); }
+    ll query(ll x) {
+        ll res = INF, l = lo, r = hi; int o = 0;
+        while (o >= 0) {
+            res = min(res, t[o].ln.f(x));
+            if (l == r) break;
+            ll m = l + (r - l) / 2;
+            if (x <= m) { o = t[o].l; r = m; } else { o = t[o].r; l = m + 1; }
+        }
+        return res;
+    }
+};
+```
+
 ---
 
 ## 4. 圖論
@@ -292,6 +374,8 @@ vector<vector<int>> grid_bfs(const vector<string>& g, int sx, int sy) {
     return d;
 }
 ```
+
+**BFS 加狀態**：例如「同方向最多連走 k 步」→ 狀態為 `(x, y, 方向, 已連走步數)`，`dist` 開成多維陣列。多源 BFS：一開始把所有起點都放進 queue。
 
 <!-- id:shortest -->
 ```cpp
@@ -372,6 +456,63 @@ ll kruskal(int n, vector<array<ll, 3>> edges) {
 }
 ```
 
+**DAG 最長路 / 關鍵路徑**：依拓樸序做 `dp[v] = max(dp[u] + w)`；要判斷最長路是否唯一，另外記 `cnt[v]`（相等時累加、更大時覆蓋），並記 `prv[v]` 重建路徑。
+
+<!-- id:prim -->
+```cpp
+// Prim O(n^2)：稠密圖 / 完全圖（n ≤ 5000）用，w[i][j] 無邊時設 INF；不連通回傳 -1
+ll prim(const vector<vector<ll>>& w) {
+    int n = w.size(); const ll INF = LLONG_MAX / 4;
+    vector<ll> d(n, INF); vector<bool> in(n, false);
+    d[0] = 0; ll total = 0;
+    for (int it = 0; it < n; it++) {
+        int u = -1;
+        for (int v = 0; v < n; v++) if (!in[v] && (u < 0 || d[v] < d[u])) u = v;
+        if (d[u] >= INF) return -1;
+        in[u] = true; total += d[u];
+        for (int v = 0; v < n; v++) if (!in[v]) d[v] = min(d[v], w[u][v]);
+    }
+    return total;
+}
+```
+
+<!-- id:euler -->
+```cpp
+// 尤拉路徑（Hierholzer）：回傳經過的點序列（長度 = 邊數 + 1），不存在回傳空 vector
+// 無向：奇度點 0 或 2 個
+// 有向：所有點 out = in，或恰一點 out = in + 1（起點）、一點 in = out + 1
+// 另外所有「有邊的點」必須連通（程式最後以路徑長度檢查）
+vector<int> euler_path(int n, const vector<pii>& edges, bool directed) {
+    int m = edges.size();
+    vector<vector<pii>> g(n); vector<int> deg(n, 0);
+    for (int i = 0; i < m; i++) {
+        auto [u, v] = edges[i];
+        g[u].push_back({v, i});
+        if (directed) { deg[u]++; deg[v]--; }
+        else { g[v].push_back({u, i}); deg[u]++; deg[v]++; }
+    }
+    int start = m ? edges[0].first : 0, odd = 0, plus = 0, minus = 0;
+    for (int i = 0; i < n; i++) {
+        if (directed) {
+            if (deg[i] == 1) { plus++; start = i; }
+            else if (deg[i] == -1) minus++;
+            else if (deg[i] != 0) return {};
+        } else if (deg[i] % 2) { odd++; start = i; }
+    }
+    if (directed ? (plus > 1 || plus != minus) : (odd != 0 && odd != 2)) return {};
+    vector<int> it(n, 0), path, st = {start}; vector<char> used(m, 0);
+    while (!st.empty()) {
+        int u = st.back();
+        while (it[u] < (int)g[u].size() && used[g[u][it[u]].second]) it[u]++;
+        if (it[u] == (int)g[u].size()) { path.push_back(u); st.pop_back(); }
+        else { auto [v, id] = g[u][it[u]]; used[id] = 1; st.push_back(v); }
+    }
+    if ((int)path.size() != m + 1) return {};
+    reverse(all(path));
+    return path;
+}
+```
+
 **樹的技巧**：樹直徑 = 從任一點 BFS 到最遠點 A，再從 A BFS 到最遠點 B，dist(A, B) 即為直徑。子樹查詢 → Euler tour（進入時間 `tin`、離開時間 `tout`），子樹 = 區間 `[tin, tout]`，再套 BIT / 線段樹。
 
 <!-- id:lca -->
@@ -402,6 +543,57 @@ struct LCA {
         return up[0][a];
     }
     int dist(int a, int b) { return dep[a] + dep[b] - 2 * dep[lca(a, b)]; }
+};
+```
+
+<!-- id:hld -->
+```cpp
+// 樹鏈剖分：路徑拆成 O(log n) 段連續 pos 區間，再套 BIT / 線段樹
+struct HLD {
+    int n, cur = 0; vector<vector<int>> g;
+    vector<int> par, dep, heavy, head, pos, sz;
+    HLD(int n) : n(n), g(n), par(n, -1), dep(n, 0), heavy(n, -1), head(n), pos(n), sz(n, 1) {}
+    void add(int u, int v) { g[u].push_back(v); g[v].push_back(u); }
+    void build(int root = 0) {  // 全部迭代，不怕遞迴過深
+        vector<int> order = {root};
+        for (size_t i = 0; i < order.size(); i++) {
+            int u = order[i];
+            for (int v : g[u]) if (v != par[u]) {
+                par[v] = u; dep[v] = dep[u] + 1; order.push_back(v);
+            }
+        }
+        for (int i = n - 1; i > 0; i--) sz[par[order[i]]] += sz[order[i]];
+        for (int u : order)
+            for (int v : g[u])
+                if (v != par[u] && (heavy[u] < 0 || sz[v] > sz[heavy[u]])) heavy[u] = v;
+        vector<int> st = {root}; head[root] = root;
+        while (!st.empty()) {
+            int u = st.back(); st.pop_back(); pos[u] = cur++;
+            for (int v : g[u])
+                if (v != par[u] && v != heavy[u]) { head[v] = v; st.push_back(v); }
+            if (heavy[u] >= 0) { head[heavy[u]] = head[u]; st.push_back(heavy[u]); }
+        }
+    }
+    // 點權：回傳路徑 u–v 上所有 [l, r] 區間
+    // 邊權：把邊權存在較深的點，並把最後一段改成 [pos[u]+1, pos[v]]
+    vector<pii> path(int u, int v) {
+        vector<pii> res;
+        while (head[u] != head[v]) {
+            if (dep[head[u]] < dep[head[v]]) swap(u, v);
+            res.push_back({pos[head[u]], pos[u]}); u = par[head[u]];
+        }
+        if (dep[u] > dep[v]) swap(u, v);
+        res.push_back({pos[u], pos[v]});
+        return res;
+    }
+    pii subtree(int u) { return {pos[u], pos[u] + sz[u] - 1}; }
+    int lca(int u, int v) {
+        while (head[u] != head[v]) {
+            if (dep[head[u]] < dep[head[v]]) swap(u, v);
+            u = par[head[u]];
+        }
+        return dep[u] < dep[v] ? u : v;
+    }
 };
 ```
 
@@ -578,6 +770,13 @@ struct MCMF {
     }
 };
 ```
+
+**圖論定理備忘**
+
+- Dilworth：DAG 的最小鏈覆蓋（可重複經過點）= 最大反鏈 = n − 遞移閉包上的最大匹配。點不相交路徑覆蓋 = n − 原圖拆點後的最大匹配。
+- König：二分圖最小點覆蓋 = 最大匹配。Hall：左側每個子集 S 都滿足 |N(S)| ≥ |S| ⇔ 存在完美匹配。
+- 樹上啟發式合併（small-to-large）：每次把小集合併進大集合，總共 O(n log n) 次插入。
+- 有向圖先縮點（SCC）變成 DAG，再做 DP / 拓樸。
 
 ---
 
@@ -811,6 +1010,157 @@ void factor(u64 n, vector<u64>& fs) {  // fs 為質因數（含重複，未排�
 }
 ```
 
+<!-- id:segsieve -->
+```cpp
+// 區間篩：找出 [L, R] 內所有質數（R ≤ 1e12、R − L ≤ 1e7 左右）
+vector<ll> segmented_sieve(ll L, ll R) {
+    L = max(L, 2LL);
+    if (L > R) return {};
+    ll lim = sqrtl((long double)R);
+    while (lim * lim > R) lim--;
+    while ((lim + 1) * (lim + 1) <= R) lim++;
+    vector<bool> small(lim + 1, true); vector<ll> ps;
+    for (ll i = 2; i <= lim; i++) if (small[i]) {
+        ps.push_back(i);
+        for (ll j = i * i; j <= lim; j += i) small[j] = false;
+    }
+    vector<bool> isP(R - L + 1, true);
+    for (ll p : ps)
+        for (ll j = max(p * p, (L + p - 1) / p * p); j <= R; j += p) isP[j - L] = false;
+    vector<ll> res;
+    for (ll i = L; i <= R; i++) if (isP[i - L]) res.push_back(i);
+    return res;
+}
+```
+
+<!-- id:mobius -->
+```cpp
+// 莫比烏斯函數 μ（線性篩）
+// 應用：1 ≤ i, j ≤ n 中 gcd(i, j) = 1 的對數 = Σ_d μ(d) · ⌊n/d⌋²
+//       gcd(i, j) = k 的對數 → 把 n 換成 ⌊n/k⌋
+const int MUN = 1'000'001;
+int mu[MUN];
+void mobius() {
+    vector<int> pr; vector<bool> comp(MUN, false); mu[1] = 1;
+    for (int i = 2; i < MUN; i++) {
+        if (!comp[i]) { pr.push_back(i); mu[i] = -1; }
+        for (int p : pr) {
+            if ((ll)i * p >= MUN) break;
+            comp[i * p] = true;
+            if (i % p == 0) { mu[i * p] = 0; break; }
+            mu[i * p] = -mu[i];
+        }
+    }
+}
+// 數論分塊：⌊n/i⌋ 只有 O(√n) 種值
+ll sum_floor(ll n) {  // Σ_{i=1}^{n} ⌊n/i⌋
+    ll s = 0;
+    for (ll l = 1, r; l <= n; l = r + 1) { r = n / (n / l); s += (r - l + 1) * (n / l); }
+    return s;
+}
+```
+
+<!-- id:ntt -->
+```cpp
+// NTT 多項式乘法 mod 998244353，O(n log n)（計數題的卷積 / 生成函數相乘）
+const ll NMOD = 998244353, NG = 3;
+ll npow(ll b, ll e) {
+    ll r = 1; b %= NMOD;
+    while (e) { if (e & 1) r = r * b % NMOD; b = b * b % NMOD; e >>= 1; }
+    return r;
+}
+void ntt(vector<ll>& a, bool invert) {
+    int n = a.size();
+    for (int i = 1, j = 0; i < n; i++) {
+        int bit = n >> 1;
+        for (; j & bit; bit >>= 1) j ^= bit;
+        j ^= bit;
+        if (i < j) swap(a[i], a[j]);
+    }
+    for (int len = 2; len <= n; len <<= 1) {
+        ll w = npow(NG, (NMOD - 1) / len);
+        if (invert) w = npow(w, NMOD - 2);
+        for (int i = 0; i < n; i += len) {
+            ll wn = 1;
+            for (int j = 0; j < len / 2; j++) {
+                ll u = a[i + j], v = a[i + j + len / 2] * wn % NMOD;
+                a[i + j] = (u + v) % NMOD;
+                a[i + j + len / 2] = (u - v + NMOD) % NMOD;
+                wn = wn * w % NMOD;
+            }
+        }
+    }
+    if (invert) { ll inv_n = npow(n, NMOD - 2); for (auto& x : a) x = x * inv_n % NMOD; }
+}
+vector<ll> multiply(vector<ll> a, vector<ll> b) {
+    if (a.empty() || b.empty()) return {};
+    int need = a.size() + b.size() - 1, n = 1;
+    while (n < need) n <<= 1;
+    a.resize(n); b.resize(n);
+    ntt(a, false); ntt(b, false);
+    for (int i = 0; i < n; i++) a[i] = a[i] * b[i] % NMOD;
+    ntt(a, true); a.resize(need);
+    return a;
+}
+```
+
+<!-- id:gauss -->
+```cpp
+// 高斯消去 mod 質數 p：a 為 n × (m+1) 增廣矩陣
+// 回傳 -1 無解、0 唯一解、1 無限多解；x 為其中一組解（自由變數設 0）
+ll gpow(ll b, ll e, ll p) {
+    ll r = 1; b %= p;
+    while (e) { if (e & 1) r = r * b % p; b = b * b % p; e >>= 1; }
+    return r;
+}
+int gauss_mod(vector<vector<ll>> a, vector<ll>& x, ll p) {
+    int n = a.size(), m = a[0].size() - 1;
+    for (auto& row : a) for (auto& v : row) v = (v % p + p) % p;
+    vector<int> where(m, -1);
+    for (int col = 0, row = 0; col < m && row < n; col++) {
+        int sel = -1;
+        for (int i = row; i < n; i++) if (a[i][col]) { sel = i; break; }
+        if (sel < 0) continue;
+        swap(a[sel], a[row]); where[col] = row;
+        ll iv = gpow(a[row][col], p - 2, p);
+        for (int j = col; j <= m; j++) a[row][j] = a[row][j] * iv % p;
+        for (int i = 0; i < n; i++) if (i != row && a[i][col]) {
+            ll f = a[i][col];
+            for (int j = col; j <= m; j++) a[i][j] = ((a[i][j] - f * a[row][j]) % p + p) % p;
+        }
+        row++;
+    }
+    x.assign(m, 0);
+    for (int j = 0; j < m; j++) if (where[j] >= 0) x[j] = a[where[j]][m];
+    for (int i = 0; i < n; i++) {
+        ll s = 0;
+        for (int j = 0; j < m; j++) s = (s + a[i][j] * x[j]) % p;
+        if (s != a[i][m]) return -1;
+    }
+    for (int j = 0; j < m; j++) if (where[j] < 0) return 1;
+    return 0;
+}
+// XOR 方程組：同樣流程，把乘除改成 XOR、用 bitset<N> 存每一列
+```
+
+<!-- id:perm -->
+```cpp
+// 排列 p（i → p[i]，0-indexed）套用 k 次：回傳 q，q[i] = p^k(i)，O(n)
+vector<int> perm_pow(const vector<int>& p, ll k) {
+    int n = p.size(); vector<int> q(n), cyc; vector<bool> vis(n, false);
+    for (int i = 0; i < n; i++) if (!vis[i]) {
+        cyc.clear();
+        for (int j = i; !vis[j]; j = p[j]) { vis[j] = true; cyc.push_back(j); }
+        int L = cyc.size(); ll s = k % L;
+        for (int t = 0; t < L; t++) q[cyc[t]] = cyc[(t + s) % L];
+    }
+    return q;
+}
+// 排列回到原狀的次數 = 所有循環長度的 lcm
+// 交換相鄰元素排序的最少次數 = 逆序數；任意交換兩元素的最少次數 = n − 循環數
+// 洗牌類題目：先寫出「位置 i 的牌下一步到哪」的排列，再用 perm_pow
+```
+
 **公式備忘**
 
 - 等差：`1+2+…+n = n(n+1)/2`；平方和：`n(n+1)(2n+1)/6`；立方和：`(n(n+1)/2)^2`。
@@ -826,6 +1176,19 @@ void factor(u64 n, vector<u64>& fs) {  // fs 為質因數（含重複，未排�
 - 調和級數：`Σ n/i ≈ n ln n`（枚舉倍數的總複雜度為 O(n log n)）。
 - 因數個數上限：n ≤ 10^9 最多 1344 個；n ≤ 10^18 最多 103680 個。
 - 質數：`1e9+7`、`998244353`（= 119·2^23 + 1，原根 3）、`1e9+9`。
+
+**賽局備忘**
+
+- Nim：所有堆 XOR 不為 0 則先手必勝。
+- Sprague-Grundy：`SG(x) = mex{SG(y) : x → y}`；多個獨立遊戲的 SG 取 XOR，非 0 則先手勝。
+- 先暴力算小 n 的 SG 或勝負表，再找規律（週期、與某數取模）。
+- 每次取 1～k 個：`n % (k+1) != 0` 先手勝。
+
+**其他數學備忘**
+
+- 循環小數轉分數：`0.a(b)` = `(ab − a) / (10^|a| · (10^|b| − 1))`，ab 為兩段數字接起來的整數，最後約分（除以 gcd）。
+- 著色多項式：樹 `λ(λ−1)^(n−1)`；環 `(λ−1)^n + (−1)^n (λ−1)`；完全圖 `λ(λ−1)…(λ−n+1)`；兩圖共用一條邊黏合 → `P(G1)·P(G2) / (λ(λ−1))`。
+- 交換論證（排程貪心）：比較 i 在 j 前與 j 在 i 前的代價，得出排序條件，例如 `t_i · w_j < t_j · w_i`（用交叉相乘，不要除法）。
 
 ---
 
@@ -1085,6 +1448,118 @@ long double distPointSeg(P p, P a, P b) {
 - 極角排序：用 `atan2l(y, x)`，或先依象限再用 cross 比較（精確）。
 - 浮點比較：`const long double eps = 1e-9;`，`a < b` 寫成 `a < b - eps`。
 
+<!-- id:geo_real -->
+```cpp
+// 浮點幾何：圓、最小包覆圓、半平面交、凸多邊形切割
+using ld = long double;
+const ld EPS = 1e-9, PI = acosl(-1);
+struct PD {
+    ld x, y;
+    PD operator+(PD o) const { return {x + o.x, y + o.y}; }
+    PD operator-(PD o) const { return {x - o.x, y - o.y}; }
+    PD operator*(ld k) const { return {x * k, y * k}; }
+    PD operator/(ld k) const { return {x / k, y / k}; }
+};
+ld dot(PD a, PD b) { return a.x * b.x + a.y * b.y; }
+ld cross(PD a, PD b) { return a.x * b.y - a.y * b.x; }
+ld len(PD a) { return sqrtl(dot(a, a)); }
+PD rot(PD a, ld t) { return {a.x * cosl(t) - a.y * sinl(t), a.x * sinl(t) + a.y * cosl(t)}; }
+ld area(const vector<PD>& p) {  // 有號面積（逆時針為正）
+    ld s = 0; for (size_t i = 0; i < p.size(); i++) s += cross(p[i], p[(i + 1) % p.size()]);
+    return s / 2;
+}
+// 圓 (c, r) 與直線 ab 的交點（相切時回傳兩個相同點）
+vector<PD> circle_line(PD c, ld r, PD a, PD b) {
+    PD d = b - a;
+    ld A = dot(d, d), B = dot(a - c, d), C = dot(a - c, a - c) - r * r, D = B * B - A * C;
+    if (D < -EPS) return {};
+    ld s = sqrtl(max(D, (ld)0));
+    return {a + d * ((-B - s) / A), a + d * ((-B + s) / A)};
+}
+// 兩圓交點（同心或不相交回傳空）
+vector<PD> circle_circle(PD c1, ld r1, PD c2, ld r2) {
+    PD d = c2 - c1; ld dd = dot(d, d);
+    if (dd < EPS) return {};
+    ld a = (r1 * r1 - r2 * r2 + dd) / (2 * dd), h2 = r1 * r1 - a * a * dd;
+    if (h2 < -EPS) return {};
+    PD p = c1 + d * a, perp{-d.y, d.x};
+    ld h = sqrtl(max(h2, (ld)0) / dd);
+    return {p + perp * h, p - perp * h};
+}
+// 弓形面積：圓心到弦的距離為 d（0 ≤ d ≤ r）時，較小那塊的面積
+ld segment_area(ld r, ld d) {
+    return r * r * acosl(d / r) - d * sqrtl(max((ld)0, r * r - d * d));
+}
+// 最小包覆圓（隨機增量法，期望 O(n)）
+PD circumcenter(PD a, PD b, PD c) {
+    PD B = b - a, C = c - a; ld D = 2 * cross(B, C);
+    return a + PD{C.y * dot(B, B) - B.y * dot(C, C), B.x * dot(C, C) - C.x * dot(B, B)} / D;
+}
+pair<PD, ld> min_enclosing_circle(vector<PD> p) {
+    shuffle(all(p), mt19937(712));
+    PD c = p[0]; ld r = 0;
+    for (size_t i = 1; i < p.size(); i++) if (len(p[i] - c) > r + EPS) {
+        c = p[i]; r = 0;
+        for (size_t j = 0; j < i; j++) if (len(p[j] - c) > r + EPS) {
+            c = (p[i] + p[j]) / 2; r = len(p[i] - c);
+            for (size_t k = 0; k < j; k++) if (len(p[k] - c) > r + EPS) {
+                c = circumcenter(p[i], p[j], p[k]); r = len(p[i] - c);
+            }
+        }
+    }
+    return {c, r};
+}
+// 凸多邊形（逆時針）被有向直線 a→b 切割，保留左側；兩凸多邊形交集 = 用 B 的每條邊切 A，O(nm)
+vector<PD> cut_polygon(const vector<PD>& poly, PD a, PD b) {
+    vector<PD> res; int n = poly.size();
+    for (int i = 0; i < n; i++) {
+        PD p = poly[i], q = poly[(i + 1) % n];
+        ld cp = cross(b - a, p - a), cq = cross(b - a, q - a);
+        if (cp >= -EPS) res.push_back(p);
+        if ((cp > EPS && cq < -EPS) || (cp < -EPS && cq > EPS))
+            res.push_back(p + (q - p) * (cp / (cp - cq)));
+    }
+    return res;
+}
+// 半平面交 O(n log n)：保留每條有向直線 p→p+d 的左側；回傳逆時針凸多邊形，空集合回傳空
+// 可能無界時，先加入一個大方框的四條邊
+struct HP {
+    PD p, d; ld ang;
+    HP(PD p, PD d) : p(p), d(d), ang(atan2l(d.y, d.x)) {}
+    bool out(PD q) const { return cross(d, q - p) < -EPS; }
+};
+PD hp_inter(const HP& a, const HP& b) {
+    return a.p + a.d * (cross(b.p - a.p, b.d) / cross(a.d, b.d));
+}
+vector<PD> half_plane_intersection(vector<HP> H) {
+    sort(all(H), [](const HP& a, const HP& b) { return a.ang < b.ang; });
+    deque<HP> dq;
+    for (auto& h : H) {
+        while (dq.size() > 1 && h.out(hp_inter(dq.back(), dq[dq.size() - 2]))) dq.pop_back();
+        while (dq.size() > 1 && h.out(hp_inter(dq[0], dq[1]))) dq.pop_front();
+        if (!dq.empty() && fabsl(cross(h.d, dq.back().d)) < EPS) {
+            if (dot(h.d, dq.back().d) < 0) return {};
+            if (h.out(dq.back().p)) dq.pop_back(); else continue;
+        }
+        dq.push_back(h);
+    }
+    while (dq.size() > 2 && dq[0].out(hp_inter(dq.back(), dq[dq.size() - 2]))) dq.pop_back();
+    while (dq.size() > 2 && dq.back().out(hp_inter(dq[0], dq[1]))) dq.pop_front();
+    if (dq.size() < 3) return {};
+    vector<PD> res;
+    for (size_t i = 0; i < dq.size(); i++)
+        res.push_back(hp_inter(dq[i], dq[(i + 1) % dq.size()]));
+    return res;
+}
+```
+
+**圓與浮點備忘**
+
+- 點到圓的切線：距離 `d = |P − C|`，切點方向為 `C→P` 旋轉 `±acos(r / d)`，切點 = `C + 單位向量 · r`。
+- 圓面積交（兩圓距離 d）：分別用 `segment_area` 算兩個弓形再相加（注意圓心在另一側時要用大弓形 = 圓面積 − 小弓形）。
+- 求「最大化最小值」的幾何題常用：二分答案 + 判斷可行（半平面交非空 / 圓覆蓋）。
+- 輸出前把 `-0.0000` 修正：`if (fabsl(x) < 5e-10) x = 0;`。
+
 ---
 
 ## 9. 雜項
@@ -1133,3 +1608,52 @@ long double distPointSeg(P p, P a, P b) {
 
 - 2^10 = 1024；2^20 ≈ 1.05·10^6；2^30 ≈ 1.07·10^9；2^60 ≈ 1.15·10^18。
 - 10! = 3628800；13! ≈ 6.2·10^9；20! ≈ 2.4·10^18。
+
+---
+
+## 11. 歷屆題型分析與今年預測
+
+**2022～2025 台灣站共 54 題的解法分布**（2022～2024 依官方題解；2025 沒有書面題解，依題目敘述推測；一題可能同時算進兩類）
+
+| 類型 | 題數 | 代表題 |
+|------|----|----------------------|
+| 實作 / 模擬 / 字串處理 | 約 10 | 22A 密碼子對照表、22L 直譯器、23A 除以 13 判斷、23D 網格鄰居計數、23M 串列插入、25A、25J、25K 八方向找算式 |
+| 數學 / 數論 / 組合 | 約 10 | 22B 著色多項式 + 快速冪、23B 循環小數 → gcd 約分、24B 三角形數、24F **區間篩**、24H 計數 DP + 組合數 mod 998244353、25D 因數、25E xAyB 計數、25H 洗牌排列 |
+| 圖論 | 約 17 | BFS/DFS（22D、22F、24D 加狀態、25M）、DSU（22M、24G）、MST（24N、25F gcd 邊權）、最大流 / 匹配（22E、22I）、DAG 最長路（23E、23J 關鍵路徑）、SCC + Dilworth（24K）、尤拉圖構造（25N） |
+| 動態規劃 | 約 6 | 22G 類 LCS、22H 分段 DP + 最小包覆圓、23H 背包、24C 位元 DP、24H 計數 DP |
+| 資料結構 | 約 4 | 22J 前綴和 + 平衡樹、23C 懶標線段樹（區間翻轉）、24I Trie、24J 單調堆疊 + 線段樹 |
+| 幾何 | 約 4 | 22H 最小包覆圓、24L 半平面交 + 三分搜、25C 圓的擺放、25I 圓與直線切割 |
+| 貪心 / 排序 | 約 4 | 23F 交換論證排序、24M 排序前後綴、25B、25L |
+
+**觀察**
+
+- 每年 13～14 題，題號不照難度排；每年都有 1～2 題幾乎是送分題（24A、24E）。
+- 圖論占比最高，但多半是 BFS、DSU、MST 這類基礎工具的變形，不是冷門演算法。
+- 取模常用 **998244353**；計數題常是「組合數 + 簡單 DP」。
+- 幾何每年 1～2 題，近兩年偏向**圓**與**凸多邊形交集**，需要 `long double`。
+- 今年換到雲林、由新的主辦學校出題，風格可能和前幾年不同，以下預測僅供參考。
+
+**今年較可能出現的題型 → 對應章節**
+
+| 機率 | 題型 | 看到這種題就翻 |
+|--|----------|----------|
+| 高 | 網格 / 字串模擬、8 方向搜尋 | §4 grid_bfs 的 `dx/dy`、§7 雜湊 |
+| 高 | BFS 加狀態、多源 BFS | §4 BFS 加狀態 |
+| 高 | gcd、因數、篩法（含區間篩） | §6 numtheory、segsieve、mobius、subgcd |
+| 高 | 組合計數 mod 998244353 | §6 modmath（`C(n,k)`）、§5 dp、NTT |
+| 高 | DSU / MST 變形 | §3 DSU、§4 Kruskal、Prim |
+| 中 | 懶標線段樹、單調堆疊 | §3 segtree（含變形）、§2 單調堆疊 |
+| 中 | 位元 DP（n ≤ 12～20） | §5 tsp、sos |
+| 中 | DAG / 拓樸 / SCC 縮點 | §4 topo、SCC、DAG 最長路 |
+| 中 | 圓、凸多邊形、最小包覆圓 | §8 geo_real |
+| 中 | 排列循環、洗牌、置換 | §6 perm |
+| 中 | Trie / 前綴查詢 | §7 trie_ac |
+| 低 | 最大流 / 匹配、尤拉路徑、HLD、半平面交 | §4 flow、euler、hld、§8 半平面交 |
+
+**解題時的判斷順序**
+
+1. 先看資料範圍（§10）決定複雜度，再回頭想做法。
+2. 能不能二分答案？能不能排序後貪心？能不能用前綴和 / 差分？
+3. 「計數 + 取模」→ 組合數或 DP；「最小化最大值」→ 二分答案。
+4. 圖的題目先問：有沒有環？是不是樹？邊權是否非負？
+5. 小範圍先寫暴力找規律，特別是數學題與賽局題。
