@@ -174,6 +174,30 @@ struct DSU {
 };
 ```
 
+<!-- id:wdsu -->
+```cpp
+// 帶權並查集：維護 d[x] = val[x] − val[p[x]]，判斷「val[x] − val[y] = w」這類條件是否矛盾
+// 只需奇偶（同組 / 不同組）時，把 + − 改成 XOR
+struct WDSU {
+    vector<int> p, sz; vector<ll> d;
+    WDSU(int n) : p(n), sz(n, 1), d(n, 0) { iota(all(p), 0); }
+    int find(int x) {
+        if (p[x] == x) return x;
+        int r = find(p[x]); d[x] += d[p[x]]; p[x] = r;
+        return r;
+    }
+    bool unite(int x, int y, ll w) {  // 加入條件 val[x] − val[y] = w；矛盾回傳 false
+        int rx = find(x), ry = find(y);
+        if (rx == ry) return d[x] - d[y] == w;
+        ll k = w - d[x] + d[y];  // val[rx] − val[ry] = k
+        if (sz[rx] > sz[ry]) { swap(rx, ry); k = -k; }
+        p[rx] = ry; d[rx] = k; sz[ry] += sz[rx];
+        return true;
+    }
+    ll diff(int x, int y) { find(x); find(y); return d[x] - d[y]; }  // 須先確認同一集合
+};
+```
+
 <!-- id:bit -->
 ```cpp
 // Fenwick Tree，1-indexed
@@ -238,6 +262,54 @@ struct Seg {
 };
 // 改成「區間賦值」：lz 另存 flag，app 時直接覆蓋 sm = v*(len), mn = v
 ```
+
+<!-- id:segdesc -->
+```cpp
+// 線段樹上二分（接 §3 Seg）：[ql, qr] 中第一個 a[i] ≤ h 的位置，沒有回傳 -1
+// 要找「第一個 ≥ h」：值取負後存進 Seg（加值也取負），改找 ≤ −h
+int first_leq(Seg& s, int o, int l, int r, int ql, int qr, ll h) {
+    if (qr < l || r < ql || s.mn[o] > h) return -1;
+    if (l == r) return l;
+    s.push(o, l, r); int m = (l + r) / 2;
+    int res = first_leq(s, o * 2, l, m, ql, qr, h);
+    return res != -1 ? res : first_leq(s, o * 2 + 1, m + 1, r, ql, qr, h);
+}
+// 呼叫：first_leq(seg, 1, 0, n - 1, ql, qr, h)
+```
+
+<!-- id:segmerge -->
+```cpp
+// 自訂節點合併：區間最大子段和（單點修改），非遞迴線段樹，0-indexed
+struct Node { ll sum, pre, suf, best; };
+const ll NEG = LLONG_MIN / 4;
+Node mk(ll v) { return {v, v, v, v}; }
+Node merge(const Node& a, const Node& b) {
+    return {a.sum + b.sum, max(a.pre, a.sum + b.pre), max(b.suf, b.sum + a.suf),
+            max({a.best, b.best, a.suf + b.pre})};
+}
+struct SegM {
+    int n; vector<Node> t;
+    SegM(const vector<ll>& a) : n(a.size()), t(2 * n) {
+        for (int i = 0; i < n; i++) t[n + i] = mk(a[i]);
+        for (int i = n - 1; i > 0; i--) t[i] = merge(t[2 * i], t[2 * i + 1]);
+    }
+    void set(int i, ll v) {
+        i += n; t[i] = mk(v);
+        for (i >>= 1; i >= 1; i >>= 1) t[i] = merge(t[2 * i], t[2 * i + 1]);
+    }
+    Node query(int l, int r) {  // [l, r]，左右分開累積，所以不可交換的合併也正確
+        Node L = {0, NEG, NEG, NEG}, R = L;
+        for (l += n, r += n + 1; l < r; l >>= 1, r >>= 1) {
+            if (l & 1) L = merge(L, t[l++]);
+            if (r & 1) R = merge(t[--r], R);
+        }
+        return merge(L, R);
+    }
+};
+// 區間賦值版：懶標存 x，長度 len 的節點 = {x·len, m, m, m}，其中 m = (x > 0 ? x·len : x)
+```
+
+**離線 DSU**：「只用權重 ≥ x 的邊時 u、v 是否連通」→ 邊與詢問都依權重由大到小排序，先加入權重夠大的邊再回答詢問。
 
 <!-- id:sparse -->
 ```cpp
@@ -428,6 +500,27 @@ void floyd(vector<vector<ll>>& d) {
 }
 ```
 
+<!-- id:dcount -->
+```cpp
+// 最短路計數（邊權須 > 0）：cnt[v] = s→v 最短路條數 mod M；比大小用原始距離，計數才取模
+// 邊 (u, v, w) 落在某條 s→t 最短路上 ⇔ ds[u] + w + dt[v] == ds[t]（dt 在反向圖上跑）
+using WG = vector<vector<pair<int, ll>>>;
+pair<vector<ll>, vector<ll>> dijkstra_count(const WG& g, int s, ll M) {
+    int n = g.size(); vector<ll> d(n, LLONG_MAX), cnt(n, 0);
+    priority_queue<pair<ll, int>, vector<pair<ll, int>>, greater<>> pq;
+    d[s] = 0; cnt[s] = 1 % M; pq.push({0, s});
+    while (!pq.empty()) {
+        auto [du, u] = pq.top(); pq.pop();
+        if (du != d[u]) continue;
+        for (auto [v, w] : g[u]) {
+            if (d[u] + w < d[v]) { d[v] = d[u] + w; cnt[v] = cnt[u]; pq.push({d[v], v}); }
+            else if (d[u] + w == d[v]) cnt[v] = (cnt[v] + cnt[u]) % M;
+        }
+    }
+    return {d, cnt};
+}
+```
+
 <!-- id:topo_mst -->
 ```cpp
 // 拓樸排序（Kahn）；回傳大小 < n 表示有環
@@ -514,6 +607,30 @@ vector<int> euler_path(int n, const vector<pii>& edges, bool directed) {
 ```
 
 **樹的技巧**：樹直徑 = 從任一點 BFS 到最遠點 A，再從 A BFS 到最遠點 B，dist(A, B) 即為直徑。子樹查詢 → Euler tour（進入時間 `tin`、離開時間 `tout`），子樹 = 區間 `[tin, tout]`，再套 BIT / 線段樹。
+
+<!-- id:reroot -->
+```cpp
+// 換根 DP 範例：對每個點 u 求 Σ_v dist(u, v)，O(n)，迭代不怕深樹
+// 套路：先由下往上算子樹答案 down，再由上往下用「父親答案扣掉此子樹的貢獻」推出每個點
+// 運算不可逆（例如 max）時，對每個點的子節點預處理前綴 / 後綴合併
+vector<ll> sum_dist_all(const vector<vector<int>>& g) {
+    int n = g.size();
+    vector<int> order = {0}, par(n, -1); vector<ll> sz(n, 1), down(n, 0), ans(n, 0);
+    for (size_t i = 0; i < order.size(); i++)
+        for (int v : g[order[i]])
+            if (v != par[order[i]]) { par[v] = order[i]; order.push_back(v); }
+    for (int i = n - 1; i > 0; i--) {
+        int u = order[i];
+        sz[par[u]] += sz[u]; down[par[u]] += down[u] + sz[u];
+    }
+    ans[0] = down[0];
+    for (int i = 1; i < n; i++) {
+        int u = order[i];
+        ans[u] = ans[par[u]] - sz[u] + (n - sz[u]);
+    }
+    return ans;
+}
+```
 
 <!-- id:lca -->
 ```cpp
@@ -777,6 +894,7 @@ struct MCMF {
 - König：二分圖最小點覆蓋 = 最大匹配。Hall：左側每個子集 S 都滿足 |N(S)| ≥ |S| ⇔ 存在完美匹配。
 - 樹上啟發式合併（small-to-large）：每次把小集合併進大集合，總共 O(n log n) 次插入。
 - 有向圖先縮點（SCC）變成 DAG，再做 DP / 拓樸。
+- §4 的 MCMF 用 SPFA，有負費用邊（但沒有負環）也能直接用。
 
 ---
 
@@ -833,6 +951,23 @@ vector<ll> sos(vector<ll> f, int B) {
         for (int m = 0; m < (1 << B); m++) if (m >> i & 1) f[m] += f[m ^ (1 << i)];
     return f;
 }
+```
+
+<!-- id:wis -->
+```cpp
+// 帶權區間排程：選互不重疊的半開區間 [s, e)，最大化權重和，O(n log n)
+// 同分還要比其他條件（例如門數最少）時，dp 改存 pair 一起比較
+ll weighted_interval(vector<array<ll, 3>> iv) {  // {s, e, w}
+    sort(all(iv), [](const auto& a, const auto& b) { return a[1] < b[1]; });
+    int n = iv.size(); vector<ll> ends(n), dp(n + 1, 0);
+    for (int i = 0; i < n; i++) ends[i] = iv[i][1];
+    for (int i = 0; i < n; i++) {
+        int j = upper_bound(ends.begin(), ends.begin() + i, iv[i][0]) - ends.begin();
+        dp[i + 1] = max(dp[i], dp[j] + iv[i][2]);
+    }
+    return dp[n];
+}
+// 不帶權（最多選幾個）：依結束時間排序後貪心；最少用幾個房間：端點事件掃描求最大重疊數
 ```
 
 <!-- id:digitdp -->
@@ -964,6 +1099,24 @@ vector<ll> divisors(ll n) {
     }
     sort(all(d)); return d;
 }
+```
+
+<!-- id:coprime -->
+```cpp
+// [1, x] 中與 M 互質的個數：ps 為 M 的相異質因數（§6 factorize），排容 O(2^k · k)
+ll coprime_count(ll x, const vector<ll>& ps) {
+    int k = ps.size(); ll res = 0;
+    for (int mask = 0; mask < (1 << k); mask++) {
+        ll prod = 1; bool over = false;
+        for (int i = 0; i < k && !over; i++) if (mask >> i & 1) {
+            if (prod > x / ps[i]) over = true; else prod *= ps[i];
+        }
+        if (!over) res += (__builtin_popcount(mask) & 1 ? -1 : 1) * (x / prod);
+    }
+    return res;
+}
+// 第 K 個與 M 互質的數：二分最小的 x 使 coprime_count(x) ≥ K（§2 first_true）
+// 「被任一 a_i 整除的個數」：prod 改成 lcm，超過 x 就提早停
 ```
 
 <!-- id:millerrabin -->
@@ -1161,6 +1314,21 @@ vector<int> perm_pow(const vector<int>& p, ll k) {
 // 洗牌類題目：先寫出「位置 i 的牌下一步到哪」的排列，再用 perm_pow
 ```
 
+<!-- id:jump -->
+```cpp
+// 函數圖（每點恰一條出邊 nxt[v]）：從 v 走 k 步（k < 2^60）的位置，倍增
+// 傳送門、每天的移動規則、狀態轉移重複 10^18 次的題目都可用
+struct Jump {
+    vector<vector<int>> up;
+    Jump(const vector<int>& nxt, int LOG = 60) : up(LOG, nxt) {
+        for (int k = 1; k < LOG; k++)
+            for (size_t v = 0; v < nxt.size(); v++) up[k][v] = up[k - 1][up[k - 1][v]];
+    }
+    int go(int v, ll k) { for (int b = 0; k; b++, k >>= 1) if (k & 1) v = up[b][v]; return v; }
+};
+// 找環：從起點走，記錄第一次到達每個點的步數，再次碰到時即得「進入環前的長度」與「環長」
+```
+
 **公式備忘**
 
 - 等差：`1+2+…+n = n(n+1)/2`；平方和：`n(n+1)(2n+1)/6`；立方和：`(n(n+1)/2)^2`。
@@ -1310,6 +1478,8 @@ struct AC {
 };
 ```
 
+**AC 自動機 + DP**：計算「長度 L、不含任何禁用字串」的字串數 → 狀態為自動機節點（`cnt[u] == 0` 才合法）；L 到 1e18 時把轉移寫成矩陣，套 §6 `mpow`。
+
 <!-- id:sa -->
 ```cpp
 // 後綴陣列 O(n log n) + LCP（Kasai）。sa[i] = 字典序第 i 小的後綴起點
@@ -1447,6 +1617,7 @@ long double distPointSeg(P p, P a, P b) {
 - 三角形面積 = `|cross(b−a, c−a)| / 2`。整數座標時一律用「兩倍面積」避免小數。
 - 極角排序：用 `atan2l(y, x)`，或先依象限再用 cross 比較（精確）。
 - 浮點比較：`const long double eps = 1e-9;`，`a < b` 寫成 `a < b - eps`。
+- 座標到 1e9 且點數很多時，`area2` 的累加可能超過 `long long`，把 `T` 改成 `__int128`。
 
 <!-- id:geo_real -->
 ```cpp
@@ -1580,6 +1751,22 @@ vector<PD> half_plane_intersection(vector<HP> H) {
 - 小數輸出：`cout << fixed << setprecision(10) << x;`。
 - 讀到 EOF：`while (cin >> x) { ... }`。
 
+<!-- id:dates -->
+```cpp
+// 日期（公曆）：閏年、每月天數、日期轉流水號（0001-01-01 為 1）、星期（0 = 星期日）
+bool leap(int y) { return (y % 4 == 0 && y % 100 != 0) || y % 400 == 0; }
+int mdays(int y, int m) {
+    static const int d[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    return d[m - 1] + (m == 2 && leap(y));
+}
+ll day_number(ll y, ll m, ll d) {  // 兩日期相差天數 = 兩個流水號相減
+    if (m < 3) { y--; m += 12; }
+    return 365 * y + y / 4 - y / 100 + y / 400 + (153 * (m - 3) + 2) / 5 + d - 306;
+}
+int weekday(int y, int m, int d) { return day_number(y, m, d) % 7; }
+// 時刻：HH:MM:SS → h*3600 + m*60 + s；跨午夜的經過時間 = (end − start + 86400) % 86400
+```
+
 ---
 
 ## 10. 複雜度與數值表
@@ -1649,6 +1836,12 @@ vector<PD> half_plane_intersection(vector<HP> H) {
 | 中 | 排列循環、洗牌、置換 | §6 perm |
 | 中 | Trie / 前綴查詢 | §7 trie_ac |
 | 低 | 最大流 / 匹配、尤拉路徑、HLD、半平面交 | §4 flow、euler、hld、§8 半平面交 |
+
+**模擬出題的共同重點**（從理論派、應用派兩種老師的角度各出一套題）
+
+- 兩套都出的題型：帶權區間排程（§5 wis）、BFS / Dijkstra 加狀態（§4）、MST 或離線 DSU（§3、§4）、懶標線段樹變形（§3）、排容 + 數論（§6 coprime）。
+- 決勝通常不在演算法，而在細節：最短路計數只能用原始距離比大小、排容的乘積溢位、凸包遇到共線或重複點、時間跨午夜、樹退化成長鏈造成遞迴過深。
+- 應用型故事（雲林在地題材）要先抽象成經典模型再寫，例如「曬場時段」就是區間排程、「通訊半徑」就是 MST 的最大邊。
 
 **解題時的判斷順序**
 
